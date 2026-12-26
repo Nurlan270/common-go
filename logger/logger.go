@@ -3,30 +3,18 @@ package logger
 import (
 	"errors"
 	"fmt"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"gopkg.in/natefinch/lumberjack.v2"
 	"os"
 	"path/filepath"
 	"sync"
-
-	"github.com/iancoleman/strcase"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
 )
-
-const (
-	envDev   = "dev"
-	envLocal = "local"
-	envProd  = "prod"
-)
-
-type Config interface {
-	GetAppEnv() string
-	GetAppName() string
-}
 
 type Logger struct {
 	*zap.Logger
-
-	file *os.File
+	ljack *lumberjack.Logger
+	file  *os.File
 }
 
 var (
@@ -34,16 +22,40 @@ var (
 	once         sync.Once
 )
 
-// Init initializes new logger based on environment.
-func Init(cfg Config) {
+// Init initializes new logger.
+func Init(opt ...Option) {
 	once.Do(func() {
-		env := cfg.GetAppEnv()
+		opts := buildDefaultOptions()
 
-		encoder := getEncoder(env)
+		// apply passed options if any
+		for _, o := range opt {
+			o(&opts)
+		}
 
-		ws, file := getWriteSyncer(env, cfg.GetAppName())
+		var (
+			ljack *lumberjack.Logger
+			ws    zapcore.WriteSyncer
+			file  *os.File
+		)
 
-		enabler := getLevelEnabler(env)
+		if opts.RollingEnabled {
+			ljack = &lumberjack.Logger{
+				Filename:   opts.getFullFilePath(),
+				MaxSize:    opts.RollingMaxSize,
+				MaxAge:     opts.RollingMaxAge,
+				Compress:   opts.RollingCompress,
+				MaxBackups: opts.RollingMaxBackups,
+			}
+
+			//	build write syncer using lumberjack
+			ws = getRollingWriteSyncer(opts.Environment, ljack)
+		} else {
+			ws, file = getWriteSyncer(opts.Environment, opts.Directory, opts.Filename)
+		}
+
+		encoder := getEncoder(opts.Environment)
+
+		enabler := getLevelEnabler(opts.Environment)
 
 		core := zapcore.NewCore(encoder, ws, enabler)
 
@@ -51,12 +63,13 @@ func Init(cfg Config) {
 
 		globalLogger = &Logger{
 			Logger: zapLogger,
+			ljack:  ljack,
 			file:   file,
 		}
 	})
 }
 
-// InitNoop initializes new noop logger.
+// InitNoop initializes new no-op logger.
 func InitNoop() {
 	once.Do(func() {
 		zapLogger := zap.New(zapcore.NewNopCore())
@@ -69,7 +82,7 @@ func InitNoop() {
 
 // Get returns global logger's instance.
 //
-// It will panic, if logger is not initialized yet.
+// It will panic if logger is not initialized yet.
 func Get() *Logger {
 	if globalLogger == nil || globalLogger.Logger == nil {
 		panic("logger: call on nil logger instance, please call Init() or InitNoop() first")
@@ -97,6 +110,11 @@ func (l *Logger) Close() error {
 		l.Logger = nil
 	}
 
+	if l.ljack != nil {
+		errs = append(errs, l.ljack.Close())
+		l.ljack = nil
+	}
+
 	if l.file != nil {
 		errs = append(errs, l.file.Close())
 		l.file = nil
@@ -105,15 +123,15 @@ func (l *Logger) Close() error {
 	return errors.Join(errs...)
 }
 
-func getEncoder(env string) zapcore.Encoder {
+func getEncoder(env Environment) zapcore.Encoder {
 	encoderCfg := buildEncoderConfig(env)
 
 	var encoder zapcore.Encoder
 
 	switch env {
-	case envDev, envLocal:
+	case EnvDev, EnvLocal:
 		encoder = zapcore.NewConsoleEncoder(encoderCfg)
-	case envProd:
+	case EnvProd:
 		encoder = zapcore.NewJSONEncoder(encoderCfg)
 	default:
 		encoder = zapcore.NewJSONEncoder(encoderCfg)
@@ -122,51 +140,66 @@ func getEncoder(env string) zapcore.Encoder {
 	return encoder
 }
 
-func getWriteSyncer(env, appName string) (zapcore.WriteSyncer, *os.File) {
+func getWriteSyncer(env Environment, dir, name string) (zapcore.WriteSyncer, *os.File) {
 	var (
 		ws   zapcore.WriteSyncer
 		file *os.File
 	)
 
 	switch env {
-	case envDev, envLocal:
+	case EnvDev, EnvLocal:
 		ws = zapcore.AddSync(os.Stdout)
-	case envProd:
-		file = buildLogFile(appName)
+	case EnvProd:
+		file = buildLogFile(dir, name)
 		ws = zapcore.Lock(zapcore.AddSync(file))
 	default:
-		file = buildLogFile(appName)
+		file = buildLogFile(dir, name)
 		ws = zapcore.Lock(zapcore.AddSync(file))
 	}
 
 	return ws, file
 }
 
-func getLevelEnabler(env string) zapcore.LevelEnabler {
-	var enabler zapcore.LevelEnabler
+func getRollingWriteSyncer(env Environment, ljack *lumberjack.Logger) zapcore.WriteSyncer {
+	var ws zapcore.WriteSyncer
 
 	switch env {
-	case envDev, envLocal:
-		enabler = zapcore.DebugLevel
-	case envProd:
-		enabler = zapcore.InfoLevel
+	case EnvDev, EnvLocal:
+		ws = zapcore.AddSync(os.Stdout)
+	case EnvProd:
+		ws = zapcore.Lock(zapcore.AddSync(ljack))
 	default:
-		enabler = zapcore.InfoLevel
+		ws = zapcore.Lock(zapcore.AddSync(ljack))
 	}
 
-	return enabler
+	return ws
 }
 
-func buildEncoderConfig(env string) zapcore.EncoderConfig {
-	var levelEncoder zapcore.LevelEncoder
+func getLevelEnabler(env Environment) zapcore.LevelEnabler {
+	var e zapcore.LevelEnabler
 
 	switch env {
-	case envDev, envLocal:
-		levelEncoder = zapcore.CapitalColorLevelEncoder
-	case envProd:
-		levelEncoder = zapcore.CapitalLevelEncoder
+	case EnvDev, EnvLocal:
+		e = zapcore.DebugLevel
+	case EnvProd:
+		e = zapcore.InfoLevel
 	default:
-		levelEncoder = zapcore.CapitalLevelEncoder
+		e = zapcore.InfoLevel
+	}
+
+	return e
+}
+
+func buildEncoderConfig(env Environment) zapcore.EncoderConfig {
+	var lvlEncoder zapcore.LevelEncoder
+
+	switch env {
+	case EnvDev, EnvLocal:
+		lvlEncoder = zapcore.CapitalColorLevelEncoder
+	case EnvProd:
+		lvlEncoder = zapcore.CapitalLevelEncoder
+	default:
+		lvlEncoder = zapcore.CapitalLevelEncoder
 	}
 
 	return zapcore.EncoderConfig{
@@ -179,16 +212,14 @@ func buildEncoderConfig(env string) zapcore.EncoderConfig {
 		LineEnding:     zapcore.DefaultLineEnding,
 		EncodeName:     zapcore.FullNameEncoder,
 		EncodeCaller:   zapcore.ShortCallerEncoder,
-		EncodeLevel:    levelEncoder,
+		EncodeLevel:    lvlEncoder,
 		EncodeTime:     zapcore.ISO8601TimeEncoder,
 		EncodeDuration: zapcore.SecondsDurationEncoder,
 	}
 }
 
-func buildLogFile(appName string) *os.File {
-	logFilePath := filepath.Join(
-		"logs", strcase.ToSnake(appName)+".log",
-	)
+func buildLogFile(dir, name string) *os.File {
+	logFilePath := filepath.Join(dir, name+".log")
 
 	if err := os.MkdirAll(filepath.Dir(logFilePath), 0755); err != nil {
 		panic(fmt.Sprintf("logger: failed to create log file: %s", err))
