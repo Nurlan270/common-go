@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// Option is an option applied to Logger
+// Option is an option applied to Logger.
 type Option func(*Options)
 
-// Options to be applied to Logger while initialization
+// Options to be applied to Logger while initialization.
 type Options struct {
 	//	Log file's name. Default: current timestamp.
 	Filename string
@@ -40,7 +40,7 @@ type Options struct {
 	RollingCompress bool
 }
 
-// Environment defines application's environment
+// Environment defines application's environment.
 type Environment string
 
 const (
@@ -72,35 +72,35 @@ func (o Options) getFullFilePath() string {
 //	Option Functions  //
 ////////////////////////
 
-// WithFilename defines which filename to use on log files
+// WithFilename defines which filename to use on log files.
 func WithFilename(name string) Option {
 	return func(o *Options) {
 		o.Filename = strings.TrimRight(name, ".log")
 	}
 }
 
-// WithDirectory defines where to store log files
+// WithDirectory defines where to store log files.
 func WithDirectory(dir string) Option {
 	return func(o *Options) {
 		o.Directory = dir
 	}
 }
 
-// WithEnvironment defines environment
+// WithEnvironment defines environment.
 func WithEnvironment(env Environment) Option {
 	return func(o *Options) {
 		o.Environment = env
 	}
 }
 
-// WithRollingEnabled defines whether to enable or not rolling of log files
+// WithRollingEnabled defines whether to enable or not rolling of log files.
 func WithRollingEnabled(enabled bool) Option {
 	return func(o *Options) {
 		o.RollingEnabled = enabled
 	}
 }
 
-// WithRollingMaxSize defines the maximum size in megabytes of the log file before it gets rotated
+// WithRollingMaxSize defines the maximum size in megabytes of the log file before it gets rotated.
 func WithRollingMaxSize(size int) Option {
 	return func(o *Options) {
 		o.RollingMaxSize = size
@@ -108,7 +108,7 @@ func WithRollingMaxSize(size int) Option {
 }
 
 // WithRollingMaxAge defines the maximum number of days to retain old log files
-// based on the timestamp encoded in their filename
+// based on the timestamp encoded in their filename.
 func WithRollingMaxAge(days int) Option {
 	return func(o *Options) {
 		o.RollingMaxAge = days

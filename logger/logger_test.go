@@ -1,16 +1,20 @@
 package logger
 
 import (
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestLogger(t *testing.T) {
 	t.Run("it should set log file name as timestamp if not filename provided", func(t *testing.T) {
+		reset()
+
 		dir := t.TempDir()
 
 		Init( // init logger with options
@@ -38,6 +42,8 @@ func TestLogger(t *testing.T) {
 	})
 
 	t.Run("it should create new log file on rotate", func(t *testing.T) {
+		reset()
+
 		dir := t.TempDir()
 
 		Init( // init logger with options
@@ -63,4 +69,9 @@ func TestLogger(t *testing.T) {
 		err = log.Close() // close logger
 		require.NoErrorf(t, err, "could not close logger")
 	})
+}
+
+func reset() {
+	globalLogger = nil
+	once = sync.Once{}
 }

@@ -3,18 +3,20 @@ package logger
 import (
 	"errors"
 	"fmt"
-	"go.uber.org/zap"
-	"go.uber.org/zap/zapcore"
-	"gopkg.in/natefinch/lumberjack.v2"
 	"os"
 	"path/filepath"
 	"sync"
+
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 type Logger struct {
 	*zap.Logger
 	ljack *lumberjack.Logger
 	file  *os.File
+	mu    sync.RWMutex
 }
 
 var (
@@ -84,6 +86,9 @@ func InitNoop() {
 //
 // It will panic if logger is not initialized yet.
 func Get() *Logger {
+	globalLogger.mu.RLock()
+	defer globalLogger.mu.RUnlock()
+
 	if globalLogger == nil || globalLogger.Logger == nil {
 		panic("logger: call on nil logger instance, please call Init() or InitNoop() first")
 	}
@@ -99,6 +104,9 @@ func (l *Logger) SetOp(v string) *zap.Logger {
 
 // Close closes Logger, syncs underlying zap.Logger and closes opened log file if any.
 func (l *Logger) Close() error {
+	globalLogger.mu.Lock()
+	defer globalLogger.mu.Unlock()
+
 	if l == nil {
 		return nil
 	}
