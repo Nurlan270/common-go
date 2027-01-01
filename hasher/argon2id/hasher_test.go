@@ -2,7 +2,9 @@ package argon2id
 
 import (
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,7 +41,6 @@ func TestHasher_Verify(t *testing.T) {
 		str := "some string that will be hashed"
 
 		hash, err := h.Hash(str)
-		t.Log(hash)
 
 		require.NoError(t, err)
 
@@ -51,11 +52,56 @@ func TestHasher_Verify(t *testing.T) {
 
 	t.Run("it should verify incorrect hash as not matched", func(t *testing.T) {
 		str := "some string that will be hashed"
-		hash := "$argon2id$v=19$m=16384,t=1,p=1$9F/hk7JjTbwhy1/5UhH5vQ$IANAcpQCqlcAcjBIAx4Kvw"
+		incorrectHash := "$argon2id$v=19$m=16384,t=1,p=1$9F/hk7JjTbwhy1/5UhH5vQ$IANAcpQCqlcAcjBIAx4Kvw"
 
-		matched, err := h.Verify(str, hash)
+		matched, err := h.Verify(str, incorrectHash)
 
 		require.NoError(t, err)
 		require.Falsef(t, matched, "hash should not match")
 	})
+}
+
+func TestHasher_Semaphore(t *testing.T) {
+	h := NewHasher(
+		WithSemCapacity(2),
+	)
+
+	// Acquire both available slots.
+	release1 := h.acquireSem()
+	release2 := h.acquireSem()
+
+	// Verify both slots are occupied.
+	assert.Equal(t, 2, len(h.sem))
+
+	acquired := make(chan struct{})
+
+	// Third acquisition should block.
+	go func() {
+		release3 := h.acquireSem()
+
+		close(acquired)
+
+		release3()
+	}()
+
+	// Verify third acquisition is blocked.
+	select {
+	case <-acquired:
+		t.Fatal("expected third acquisition to block")
+	case <-time.After(100 * time.Millisecond):
+		// Expected behavior.
+	}
+
+	// Release one slot.
+	release1()
+
+	// Third acquisition should now succeed.
+	select {
+	case <-acquired:
+		// Success.
+	case <-time.After(time.Second):
+		t.Fatal("expected third acquisition to succeed")
+	}
+
+	release2()
 }
